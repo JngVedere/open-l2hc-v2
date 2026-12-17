@@ -1,0 +1,15 @@
+[package]
+name = "open-l2hc"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/JngVedere/open-l2hc-v2"
+description = "Work-in-progress clean-room Rust encoder for L2HC 2.0 audio"
+
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
