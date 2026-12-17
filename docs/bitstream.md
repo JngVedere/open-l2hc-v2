@@ -1,7 +1,8 @@
 # L2HC V2 high-rate bitstream
 
-This describes the frames emitted by [this encoder](../src/lib.rs), not
-every V2 mode. Strip [transport headers](a2dp.md) before parsing.
+This describes the raw frames emitted by [this encoder](../src/lib.rs),
+not every V2 mode. Remove [transport headers](a2dp.md#media-packets)
+and reassemble any fragments before parsing a frame.
 
 | Property | Value |
 | --- | --- |
@@ -19,7 +20,7 @@ Read most significant bit first. Offsets are zero-based and inclusive.
 | --- | ---: | --- | --- |
 | 0–6 | 7 | Sync | `0b0101110` |
 | 7 | 1 | `low_bitrate` | 0 |
-| 8 | 1 | `ms` | 0 = L/R, 1 = M/S |
+| 8 | 1 | `ms` | 0 = L/R, 1 = M/S; selected automatically or forced by [stereo policy](usage.md#stereo-policy) |
 | 9–13 | 5 | Stored gain G | `gain + 8` |
 | 14–16 | 3 | `frac_gain` | 0 |
 | 17–19 | 3 | `band_table` | 4 |
@@ -27,9 +28,9 @@ Read most significant bit first. Offsets are zero-based and inclusive.
 | 21–340 | 320 | Scale factors | 2 channels × 8 groups × 4 identical copies × 5 bits |
 | 341–352 | 12 | Tuple indices | 6 bits per channel: `000011`, i.e. 4/2/1-tuple indices `(0, 0, 3)` |
 
-Scale factors are channel-major, then group-major. An uncoded group has
-`sf = 0`. Otherwise `sf = G + d`, where magnitude depth `d` is at least 3.
-Read both channels' scale factors before either tuple field.
+Scale factors are channel-major, then group-major. Read both channels'
+scale factors before either tuple field. For `sf = 0`, skip the group.
+Otherwise the magnitude depth is `d = sf − G`, with `d >= 3`.
 
 ## Payload
 
@@ -42,8 +43,13 @@ Start at bit 353 without byte alignment:
 Each bracketed channel pass visits bins in ascending order. Skip uncoded
 groups. First read three high bits per magnitude, then the remaining low
 bits where `d > 3`. Only nonzero magnitudes carry a sign (1 positive,
-0 negative). Pad to the frame length with zeros. The independent
-[wire reader](../tests/vectors.rs) implements these passes.
+0 negative). The remaining frame bits are zero padding.
+
+Multiply signed magnitudes by `2^(G−8)` to recover spectral values.
+For `ms = 0`, channels are L/R. For `ms = 1`, channels are M/S;
+recover `L = M + S` and `R = M − S`.
+
+See the independent [wire reader](../tests/vectors.rs).
 
 ## Frequency groups
 
@@ -61,8 +67,9 @@ the upper bound is exclusive. Weights affect the encoder, not the header.
 | 6 | 256..352 | 12.8–17.6 | 0.2 |
 | 7 | 352..480 | 17.6–24.0 | 0.06 |
 
-320 kbps enables the first six groups; 528, 640 and 704 enable seven;
-960 enables all eight. Inactive groups still occupy scale-factor slots.
+The encoder's `rate_profile()` enables six groups at 320 kbps, seven at
+528, 640 and 704 kbps, and all eight at 960 kbps. Inactive groups retain
+their scale-factor slots with `sf = 0`.
 
 ## Analysis transform
 
@@ -89,33 +96,37 @@ FFT of length `M = N/2 = 240 = 16 × 3 × 5` give an `O(N log N)` MDCT.
 
 ## Rate-distortion decisions
 
-1. Plan L/R and M/S separately, with `M = (L+R)/2` and `S = (L−R)/2`.
+1. `StereoPolicy::Auto` plans L/R and M/S separately. Forced `LeftRight`
+   and `MidSide` plan only the selected mode. For M/S, use
+   `M = (L+R)/2` and `S = (L−R)/2`.
    Each active channel/group starts with `floor(log2(peak)) + 1` clamped to
    −8…23, or −8 for silence. Subtract integer gain to get candidate depth;
    initially omit depths below three.
 2. Binary-search −8…23 for the smallest gain that fits. `count_bits` counts
    the header, magnitudes and signs. Round `abs(x) / 2^gain` to the nearest
    integer and cap at `2^d − 1`.
-3. `promote_groups` spends spare bits on omitted groups with candidate depths
-   0–2. Rank three-bit promotions by weighted squared-error reduction per
-   added bit, including signs.
+3. For `gain <= 20`, `promote_groups` spends spare bits on omitted groups
+   with candidate depths 0–2. Consider only three-bit promotions that
+   reduce weighted squared error, ranked by improvement per added bit,
+   including signs.
 4. Try one gain step finer if possible. If over budget, `trim_groups` ranks
    reductions by weighted error increase per bit saved. A retained group's
    new ceiling must cover at least 97% of its peak (3% clip guard). A
    three-bit group may be dropped only if absent from the base plan.
    Promote with spare bits and keep the finer plan only if it fits and
    lowers weighted error.
-5. Reconstruct both candidates in L/R and compare weighted squared errors
-   over active groups. Initially choose M/S only for strictly lower error.
-   With 5% hysteresis, enter M/S if `E_MS < 0.95 × E_LR`; leave it if
-   `E_LR < 0.95 × E_MS` or `E_LR = 0`.
+5. In `Auto` only, reconstruct both candidates in L/R and compare weighted
+   squared errors over active groups. Initially choose M/S only for strictly
+   lower error. With 5% hysteresis, enter M/S if `E_MS < 0.95 × E_LR`;
+   leave it if `E_LR < 0.95 × E_MS` or `E_LR = 0`.
 
 ## Offline reference
 
 Run `cargo run --release --example bench 500`. Recorded mean times span
-roughly 31–60 µs per frame. The [benchmark](../examples/bench.rs) resets
-the encoder but continues the seeded PCM sequence across rates. Compare
-these rolling output hashes using the same frame count and order.
+roughly 31–60 µs per frame. The [benchmark](../examples/bench.rs) uses
+`StereoPolicy::Auto` and resets the encoder between rates without resetting
+the seeded PCM sequence. Compare hashes using the same policy, frame count
+and rate order.
 
 | kbps | Bytes | Hash |
 | ---: | ---: | --- |

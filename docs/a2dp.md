@@ -1,9 +1,12 @@
 # A2DP integration
 
-The crate returns [raw frames](bitstream.md). The following negotiation
-and packetization rules describe a reference desktop A2DP transmitter. Some sinks
-require a vendor-specific mode or handshake before they advertise an L2HC
-stream endpoint (SEP).
+The crate returns [raw frames](bitstream.md). Negotiation, packetization
+and adaptive bitrate selection belong to the transmitter. The following
+rules describe one tested desktop A2DP implementation, not a universal
+requirement for L2HC sinks.
+
+Some sinks require a vendor-specific mode or handshake before advertising
+an L2HC stream endpoint (SEP).
 
 ## Vendor codec information element
 
@@ -25,9 +28,9 @@ All three messages start with the same six ID bytes.
 | Observed sink capability (example SEID 26) | `02 14 0F 40` | 24-bit, 48 and 96 kHz, remote mask `0x0F40` |
 | `SET_CONFIGURATION` | `02 04` followed by `remote_rates & 0x0F00` in big-endian order | `02 04 0F 00` for this sink |
 
-The complete observed CIE was `7D 02 00 00 37 4C 02 14 0F 40`. The parser
-ignores `0x0040`; its meaning is unknown. A matching endpoint must offer
-24-bit depth, the 48 kHz bit and a nonempty shared bitrate mask.
+The complete observed CIE was `7D 02 00 00 37 4C 02 14 0F 40`.
+The reference transmitter ignores `0x0040`; its meaning is unknown.
+It requires 24-bit depth, 48 kHz support and a nonempty shared bitrate mask.
 
 ## Media packets
 
@@ -51,5 +54,7 @@ the flag: `max_raw = 882` bytes. The packetizer computes
 The normal ABR ladder uses shared rates from `320 / 640 / 960`. Insert
 704 immediately below 960 only when 960 is shared and `max_raw >= 880`.
 704 is a single-packet operating point, **not** a CIE bitrate bit.
+The encoder's [stereo policy](usage.md#stereo-policy) does not change
+the CIE, frame length or fragmentation rules.
 528 is available for fixed-rate use but omitted from the normal ladder.
 If it is the only shared rate, the transmitter stays at 528.

@@ -13,10 +13,11 @@ without vendor libraries or extracted lookup tables.
 
 ```mermaid
 flowchart LR
-    pcm["PCM audio<br/>48 kHz stereo f32<br/>480 samples/ch"] --> enc["L2HC encoder<br/>(this repo)"]
-    enc -- "L2HC V2 frames<br/>10 ms, 400–1200 B<br/>320–960 kbps" --> a2dp["A2DP packets<br/>RTP + 1-byte header<br/>+ frame or fragment"]
-    a2dp -- "Bluetooth<br/>vendor codec 0x027D / 0x4C37" --> sink["L2HC V2 sink"]
-    enc -. "tests & bench" .-> check["Offline checks<br/>TDAC / SNR / hash"]
+    pcm["48 kHz stereo PCM"] --> enc["L2HC encoder"]
+    enc --> raw["Raw frame<br/>10 ms, 400–1200 bytes"]
+    raw --> tx["A2DP transmitter"]
+    tx --> sink["L2HC V2 sink"]
+    enc -.-> check["Offline tests and benchmark"]
 ```
 
 ## Documentation
@@ -27,21 +28,25 @@ flowchart LR
 
 ## Quick start
 
-```rust
-use open_l2hc::{Encoder, MAX_BYTES, SAMPLES};
+[Add the crate to your project](docs/usage.md#using-the-encoder), then encode one frame:
 
-fn main() {
+```rust
+use open_l2hc::{Encoder, Error, MAX_BYTES, SAMPLES};
+
+fn main() -> Result<(), Error> {
     let mut encoder = Encoder::new();
     let pcm = [0.0_f32; 2 * SAMPLES];
     let mut out = [0_u8; MAX_BYTES];
-    let n = encoder.encode(&pcm, 704, &mut out).unwrap();
-    assert_eq!(out[..n].len(), 880);
+    let n = encoder.encode(&pcm, 704, &mut out)?;
+    assert_eq!(n, 880);
+    Ok(())
 }
 ```
 
 Replace the silence with 480 normalized samples per channel, interleaved
-left/right. Use only `&out[..n]` as the encoded frame. Reuse the encoder for
-successive frames and call `reset()` before starting a new stream.
+left/right. Use only `&out[..n]` as the encoded frame. Reuse the encoder
+across frames and call `reset()` between streams.
+`Encoder::new()` uses [automatic stereo selection](docs/usage.md#stereo-policy).
 
 ## Supported rates
 
@@ -57,7 +62,8 @@ successive frames and call `reset()` before starting a new stream.
 
 - Apply an asymmetric window normalized to satisfy the Princen–Bradley condition.
 - Fold the overlapping input and compute the MDCT with a heap-free `O(N log N)` mixed-radix FFT DCT-IV scaled by `1/N`.
-- Choose left/right or mid/side with 5% hysteresis by default, or [force a stereo mode](docs/usage.md#stereo-policy).
+- Choose L/R or M/S with 5% hysteresis by default, or force a mode with
+  [`Encoder::with_stereo()`](docs/usage.md#stereo-policy).
 - Weight errors across eight frequency groups (`GROUP_WEIGHT`) to prioritize vocals and other midrange sounds.
 - Spend leftover bits to promote eligible groups to a depth of three bits.
 - Use rate-distortion optimization (RDO) to trim peaks for finer quantization,

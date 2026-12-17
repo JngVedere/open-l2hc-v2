@@ -16,6 +16,9 @@ L2HC V2 sink. Capability discovery recorded SEID 26 and CIE suffix
 | Rate sweep | Test each supported 48 kHz rate, including the single-packet ABR step | Playback verified at 320, 528, 640, 704 and 960 kbps |
 | Perceptual weighting | Apply `GROUP_WEIGHT` to prioritize midrange error without changing the wire layout | Listening improvement verified at all five rates |
 
+The rate sweep establishes playback at all five bitrates, not separate
+hardware validation of each stereo policy.
+
 The FFT comparison was offline: relative DCT-IV error below `1e-6` and
 quantized SNR difference below 0.01 dB versus the direct reference.
 Listening parity does not imply identical output bytes or an exact match

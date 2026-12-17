@@ -2,7 +2,7 @@
 
 Use Rust 1.88 or newer (edition 2024). The crate uses only `std`, has no
 external dependencies and enforces `#![forbid(unsafe_code)]`. For a sibling
-checkout, add this to the consuming project's manifest:
+checkout named `open-l2hc-v2`, add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -56,10 +56,14 @@ or on an explicit adaptive bitrate (ABR) reset.
 ## Stereo policy
 
 `Encoder::new()` and `Encoder::default()` use `StereoPolicy::Auto`, which
-compares left/right and mid/side plans. To force one mode, import
-`open_l2hc::StereoPolicy` and use `Encoder::with_stereo(StereoPolicy::LeftRight)`
-or `Encoder::with_stereo(StereoPolicy::MidSide)`. A call to `reset()` clears
-the PCM overlap and last mode but keeps the chosen policy.
+compares L/R and M/S plans with 5% switching hysteresis.
+
+To skip the comparison, import `open_l2hc::StereoPolicy` and construct the
+encoder with `Encoder::with_stereo(StereoPolicy::LeftRight)` or
+`Encoder::with_stereo(StereoPolicy::MidSide)`.
+
+The policy is fixed at construction. `reset()` clears the PCM overlap
+and previous mode without changing the policy.
 
 ## Errors and retries
 
@@ -70,13 +74,14 @@ the PCM overlap and last mode but keeps the chosen policy.
 | `Error::Input` | Wrong length, NaN or positive/negative infinity. Check the PCM source. |
 | `Error::Budget` | Planning or writing exceeded the bit budget. Discard the output. |
 
-In this pre-1.0 release, `Error` and `StereoPolicy` are `#[non_exhaustive]`.
-Existing uses of `?` still work. External matches on either enum need a
-wildcard arm (`_`), including previously exhaustive matches on `Error`.
+Both `Error` and `StereoPolicy` are `#[non_exhaustive]`. Matches outside
+the crate require a wildcard arm (`_`), including previously exhaustive
+matches on `Error`. Error propagation with `?` is unchanged.
 
-Every error preserves encoder state. The first three checks run in table order
-before writing. A late `Budget` failure can leave the frame slice cleared or
-partially written: `write_plan()` zeroes it first. Send only a successful result.
+All errors preserve encoder state, so you can retry the same frame.
+Validation runs in the order shown above. Validation and planning failures
+leave `out` untouched. A `Budget` error during writing may leave the frame
+slice cleared or partially written. Send only `&out[..n]` after success.
 
 ## Troubleshooting
 
@@ -84,5 +89,5 @@ partially written: `write_plan()` zeroes it first. Send only a successful result
   `[-1.0, 1.0]` are clamped, not rejected.
 - **Can I switch rates without resetting?** Yes. Pass the new rate on the next
   frame. A normal ABR adjustment does not interrupt the overlap.
-- **Why 704 kbps?** Its 880 bytes fit a single packet with 882 bytes of raw
-  capacity, unlike 960 kbps. See [A2DP](a2dp.md) for the negotiation rules.
+- **Why 704 kbps?** At the [example MTU](a2dp.md#media-packets), an
+  880-byte frame fits in one packet, while a 1200-byte frame needs two.

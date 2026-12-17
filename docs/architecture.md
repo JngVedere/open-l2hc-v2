@@ -4,23 +4,25 @@
 on `std` and forbids unsafe code. The [wire tests](../tests/vectors.rs) and
 [offline benchmark](../examples/bench.rs) consume the public API.
 
-## Signal path (StereoPolicy::Auto)
+## Signal path (`StereoPolicy::Auto`)
 
 ```mermaid
 flowchart TD
-    pcm["Interleaved PCM<br/>480 stereo pairs"] -- "validate and clamp" --> time["Previous and current blocks<br/>asymmetric window"]
-    time -- "fold 960 to 480" --> mdct["DCT-IV<br/>240-point FFT"]
-    mdct -- "independent" --> lr["L/R plan"]
-    mdct -- "sum and difference" --> ms["M/S plan"]
-    lr -- "weighted error" --> pick["Stereo selection<br/>5% hysteresis"]
-    ms -- "weighted error" --> pick
-    pick -- "selected plan" --> frame["Header, magnitudes, signs<br/>zero padding"]
+    pcm["480 stereo PCM pairs"] --> time["Validate and clamp<br/>Window previous and current blocks"]
+    time --> fold["Fold 960 samples to 480 per channel"]
+    fold --> mdct["DCT-IV via 240-point FFT"]
+    mdct --> lr["L/R plan"]
+    mdct --> ms["M/S plan<br/>Half-sum and half-difference"]
+    lr --> pick["Compare weighted errors<br/>5% switching hysteresis"]
+    ms --> pick
+    pick --> frame["Write header, magnitudes, signs and padding"]
 ```
 
 Only `StereoPolicy::Auto` builds and compares both plans. Forced `LeftRight`
 and `MidSide` build only the requested plan and skip hysteresis. All policies
-use the same [bit budget and group weights](bitstream.md). The internal
-`rate_profile(kbps)` validates the rate and supplies frame bytes and active groups.
+use the same [bit budget and group weights](bitstream.md).
+The private `rate_profile(kbps)` function defines the supported rates,
+frame lengths and active group counts in one place.
 The encoder returns raw frames; [A2DP transport](a2dp.md) runs outside the crate.
 
 ## One call
@@ -36,12 +38,12 @@ sequenceDiagram
     alt Invalid arguments
         Encoder-->>App: Bitrate, Output or Input error
     else Valid arguments
-        Encoder->>Planner: Analyze overlap and plan according to stereo policy
+        Encoder->>Planner: Analyze PCM and apply stereo policy
         opt Plan selected
             Planner->>Writer: Clear frame slice and write bits
             Writer-->>Planner: Write result
         end
-        Planner-->>Encoder: Mode or Budget error
+        Planner-->>Encoder: Selected mode or Budget error
         alt Success
             Encoder->>Encoder: Save current PCM and mode
             Encoder-->>App: Frame length
@@ -66,8 +68,8 @@ stateDiagram-v2
     [*] --> Initial
     Initial --> LR : L/R wins or ties
     Initial --> MS : M/S wins
-    LR --> MS : M/S clears threshold
-    MS --> LR : L/R clears threshold or has zero error
+    LR --> MS : M/S reduces error by more than 5%
+    MS --> LR : L/R reduces error by more than 5% or reaches zero
     LR --> LR : retain L/R
     MS --> MS : retain M/S
     LR --> Initial : reset
@@ -81,11 +83,12 @@ is about 13.6 KB; a unit test requires `size_of::<Encoder>() <= 16_384`.
 That bound excludes stack scratch space and caller buffers. Recorded mean
 encode times were about 31–60 µs per 10,000 µs frame, not a deadline guarantee.
 
-- Unit tests require relative DCT-IV error below `1e-6` for the fast transform
-  compared with the direct transform, check
-  unquantized MDCT/IMDCT time-domain alias cancellation (SNR above 110 dB)
-  and require quantized SNR to differ by less than 0.01 dB at every rate.
-- The independent parser checks field order, depths, signs and padding.
-  Signal tests exercise band limits, stereo, silence, transients and reset.
+- **25 unit tests** cover transform accuracy, overlap cancellation, rate
+  profiles, bit allocation, stereo hysteresis and state preservation.
+  Relative DCT-IV error must stay below `1e-6`, unquantized round-trip SNR
+  above 110 dB and quantized SNR within 0.01 dB of the direct reference.
+- **14 integration tests** check the wire format, band limits, stereo
+  policies, reset behavior and validation errors. Explicit `Auto` must
+  match `Encoder::new()` byte for byte at all five rates.
 - The benchmark times encoding and hashes the emitted bytes. Compare the
   [500-frame reference results](bitstream.md#offline-reference) separately from listening tests.

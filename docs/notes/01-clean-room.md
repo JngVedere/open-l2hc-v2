@@ -2,8 +2,9 @@
 
 The [encoder](../../src/lib.rs) uses standard signal processing, independently
 derived mathematics and observable wire fields. It synthesizes its window
-and transform coefficients at initialization. The [group weights](../bitstream.md)
-are encoder design choices, not properties required of a sink.
+and transform coefficients at initialization. The [group weights](../bitstream.md#frequency-groups)
+and [stereo policy](../usage.md#stereo-policy) are encoder design choices,
+not sink requirements.
 
 | Evidence | What it establishes |
 | --- | --- |

@@ -7,7 +7,7 @@ The transmitter negotiates the stream and packetizes that frame.
 
 | I want to… | Read |
 | --- | --- |
-| Integrate the crate, convert PCM or handle errors | [Usage](usage.md) |
+| Integrate the crate, convert PCM, choose a stereo policy or handle errors | [Usage](usage.md) |
 | Trace one call and see what persists between calls | [Architecture](architecture.md) |
 | Parse a frame or inspect bit allocation | [Bitstream](bitstream.md) |
 | Check codec negotiation, MTU or fragmentation | [A2DP](a2dp.md) |
@@ -16,5 +16,3 @@ The transmitter negotiates the stream and packetizes that frame.
 
 Playback is verified at all five supported bitrates on a single tested L2HC V2 sink.
 Other sinks remain unverified.
-
-Currently supports 48 kHz stereo with 10 ms frames. Support for additional sample rates is planned.
