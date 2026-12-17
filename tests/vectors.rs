@@ -1,4 +1,4 @@
-use open_l2hc::{Encoder, Error, MAX_BYTES, SAMPLES};
+use open_l2hc::{Encoder, Error, MAX_BYTES, SAMPLES, StereoPolicy};
 use std::f32::consts::TAU;
 
 // Independent reader for the emitted high-rate subset. No access to encoder
@@ -92,6 +92,67 @@ fn stereo_tones_and_reset() {
         encoder.reset();
         encoder.encode(&input, rate, &mut frame).unwrap();
         assert_eq!(first, frame);
+    }
+}
+
+#[test]
+fn explicit_auto_matches_new_at_all_rates() {
+    let mut default = Encoder::new();
+    let mut auto = Encoder::with_stereo(StereoPolicy::Auto);
+    let mut expected = [0; MAX_BYTES];
+    let mut actual = [0; MAX_BYTES];
+    for rate in [320, 528, 640, 704, 960] {
+        for right in [1., 3.] {
+            let pcm: Vec<_> = (0..SAMPLES)
+                .flat_map(|i| [1., right].map(|khz| 0.5 * (TAU * i as f32 * khz / 48.).sin()))
+                .collect();
+            let n = default.encode(&pcm, rate, &mut expected).unwrap();
+            assert_eq!(auto.encode(&pcm, rate, &mut actual), Ok(n));
+            assert_eq!(&actual[..n], &expected[..n]);
+        }
+    }
+}
+
+#[test]
+fn forced_left_right_on_centred_tone() {
+    let pcm: Vec<_> = (0..SAMPLES)
+        .flat_map(|i| [0.5 * (TAU * i as f32 / 48.).sin(); 2])
+        .collect();
+    let mut enc = Encoder::with_stereo(StereoPolicy::LeftRight);
+    let mut frame = [0; 400];
+    for _ in 0..2 {
+        enc.encode(&pcm, 320, &mut frame).unwrap();
+        assert!(!parse(&frame).0);
+    }
+}
+
+#[test]
+fn forced_mid_side_reconstructs_hard_panned_tones() {
+    let mut enc = Encoder::with_stereo(StereoPolicy::MidSide);
+    let mut frame = [0; 400];
+    for active in 0..2 {
+        enc.reset();
+        let mut pcm = [0.; 2 * SAMPLES];
+        for i in 0..SAMPLES {
+            pcm[2 * i + active] = 0.5 * (TAU * i as f32 / 48.).sin();
+        }
+        enc.encode(&pcm, 320, &mut frame).unwrap();
+        enc.encode(&pcm, 320, &mut frame).unwrap();
+        let (ms, [mid, side], ..) = parse(&frame);
+        assert!(ms);
+        let mut peak = 0;
+        let mut bin = 0;
+        let mut leakage = 0;
+        for (k, (m, s)) in mid.into_iter().zip(side).enumerate() {
+            let lr = [(m + s).abs(), (m - s).abs()];
+            if lr[active] > peak {
+                peak = lr[active];
+                bin = k;
+            }
+            leakage = leakage.max(lr[1 - active]);
+        }
+        assert!(peak > 0 && bin.abs_diff(20) <= 1);
+        assert!(i64::from(leakage) * 1000 <= i64::from(peak));
     }
 }
 
@@ -263,6 +324,14 @@ fn channel_isolation_silence_and_transients() {
         }
     }
 }
+#[test]
+fn validation_error_precedence() {
+    let mut enc = Encoder::new();
+    assert_eq!(enc.encode(&[], 480, &mut []), Err(Error::Bitrate));
+    assert_eq!(enc.encode(&[], 320, &mut []), Err(Error::Output));
+    assert_eq!(enc.encode(&[], 320, &mut [0; 400]), Err(Error::Input));
+}
+
 #[test]
 fn errors_and_no_partial_writes() {
     let mut enc = Encoder::new();

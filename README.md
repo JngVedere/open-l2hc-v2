@@ -57,7 +57,7 @@ successive frames and call `reset()` before starting a new stream.
 
 - Apply an asymmetric window normalized to satisfy the Princen–Bradley condition.
 - Fold the overlapping input and compute the MDCT with a heap-free `O(N log N)` mixed-radix FFT DCT-IV scaled by `1/N`.
-- Choose left/right or mid/side stereo with 5% hysteresis to avoid frequent switches.
+- Choose left/right or mid/side with 5% hysteresis by default, or [force a stereo mode](docs/usage.md#stereo-policy).
 - Weight errors across eight frequency groups (`GROUP_WEIGHT`) to prioritize vocals and other midrange sounds.
 - Spend leftover bits to promote eligible groups to a depth of three bits.
 - Use rate-distortion optimization (RDO) to trim peaks for finer quantization,

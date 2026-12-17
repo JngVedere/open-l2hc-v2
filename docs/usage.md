@@ -53,6 +53,14 @@ or on an explicit adaptive bitrate (ABR) reset.
 | 704 | 880 | 17.6 |
 | 960 | 1200 | 24.0 |
 
+## Stereo policy
+
+`Encoder::new()` and `Encoder::default()` use `StereoPolicy::Auto`, which
+compares left/right and mid/side plans. To force one mode, import
+`open_l2hc::StereoPolicy` and use `Encoder::with_stereo(StereoPolicy::LeftRight)`
+or `Encoder::with_stereo(StereoPolicy::MidSide)`. A call to `reset()` clears
+the PCM overlap and last mode but keeps the chosen policy.
+
 ## Errors and retries
 
 | Error | Cause and action |
@@ -61,6 +69,10 @@ or on an explicit adaptive bitrate (ABR) reset.
 | `Error::Output` | Output slice too short. Allocate `MAX_BYTES` (1200) for any rate. |
 | `Error::Input` | Wrong length, NaN or positive/negative infinity. Check the PCM source. |
 | `Error::Budget` | Planning or writing exceeded the bit budget. Discard the output. |
+
+In this pre-1.0 release, `Error` and `StereoPolicy` are `#[non_exhaustive]`.
+Existing uses of `?` still work. External matches on either enum need a
+wildcard arm (`_`), including previously exhaustive matches on `Error`.
 
 Every error preserves encoder state. The first three checks run in table order
 before writing. A late `Budget` failure can leave the frame slice cleared or

@@ -23,6 +23,7 @@ const EDGES: [usize; 9] = [0, 6, 26, 62, 112, 176, 256, 352, N];
 const GROUP_WEIGHT: [f64; 8] = [0.75, 1.0, 1.4, 1.4, 0.8, 0.45, 0.2, 0.06];
 
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     Bitrate,
     Input,
@@ -143,7 +144,19 @@ impl Dct4 {
     }
 }
 
+/// Stereo coding strategy for the lifetime of an encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum StereoPolicy {
+    /// Compare both plans with 5% switching hysteresis.
+    #[default]
+    Auto,
+    LeftRight,
+    MidSide,
+}
+
 pub struct Encoder {
+    stereo: StereoPolicy,
     previous: [[f32; N]; 2],
     window: [f32; 2 * N],
     dct: Dct4,
@@ -176,7 +189,13 @@ fn hra_window() -> [f32; 2 * N] {
 
 impl Encoder {
     pub fn new() -> Self {
+        Self::with_stereo(StereoPolicy::Auto)
+    }
+
+    /// Create an encoder with a policy that persists across resets.
+    pub fn with_stereo(policy: StereoPolicy) -> Self {
         Self {
+            stereo: policy,
             previous: [[0.; N]; 2],
             window: hra_window(),
             dct: Dct4::new(),
@@ -191,10 +210,7 @@ impl Encoder {
 
     /// Normalized interleaved stereo. State advances only on success.
     pub fn encode(&mut self, input: &[f32], kbps: u32, out: &mut [u8]) -> Result<usize, Error> {
-        if !matches!(kbps, 320 | 528 | 640 | 704 | 960) {
-            return Err(Error::Bitrate);
-        }
-        let bytes = kbps as usize * 10 / 8;
+        let (bytes, groups) = rate_profile(kbps).ok_or(Error::Bitrate)?;
         if out.len() < bytes {
             return Err(Error::Output);
         }
@@ -203,8 +219,13 @@ impl Encoder {
         }
         let mut time = [[0f32; 2 * N]; 2];
         let spec = self.spectra(input, &mut time);
-        let groups = active_groups(bytes);
-        self.last_ms = Some(pack(self.last_ms, &spec, groups, &mut out[..bytes])?);
+        self.last_ms = Some(pack(
+            self.stereo,
+            self.last_ms,
+            &spec,
+            groups,
+            &mut out[..bytes],
+        )?);
         for (prev, buf) in self.previous.iter_mut().zip(time.iter()) {
             prev.copy_from_slice(&buf[N..]);
         }
@@ -274,11 +295,14 @@ struct Plan<'a> {
     mag: [[u32; N]; 2],
 }
 
-fn active_groups(bytes: usize) -> usize {
-    match bytes {
-        400 => 6,
-        b if b < MAX_BYTES => 7,
-        _ => 8,
+fn rate_profile(kbps: u32) -> Option<(usize, usize)> {
+    match kbps {
+        320 => Some((400, 6)),
+        528 => Some((660, 7)),
+        640 => Some((800, 7)),
+        704 => Some((880, 7)),
+        960 => Some((1200, 8)),
+        _ => None,
     }
 }
 
@@ -543,22 +567,33 @@ fn choose_ms(last_ms: Option<bool>, lr: f64, ms: f64) -> bool {
 }
 
 fn pack(
+    policy: StereoPolicy,
     last_ms: Option<bool>,
     lr: &Spectrum,
     groups: usize,
     out: &mut [u8],
 ) -> Result<bool, Error> {
-    let independent = plan(lr, false, out.len(), groups, true, true)?;
-    let ms = mid_side(lr);
-    let joint = plan(&ms, true, out.len(), groups, true, true)?;
-    if choose_ms(
-        last_ms,
-        squared_error(&independent, lr, groups),
-        squared_error(&joint, lr, groups),
-    ) {
-        write_plan(joint, out)
-    } else {
-        write_plan(independent, out)
+    let bytes = out.len();
+    match policy {
+        StereoPolicy::LeftRight => write_plan(plan(lr, false, bytes, groups, true, true)?, out),
+        StereoPolicy::MidSide => {
+            let ms = mid_side(lr);
+            write_plan(plan(&ms, true, bytes, groups, true, true)?, out)
+        }
+        StereoPolicy::Auto => {
+            let independent = plan(lr, false, bytes, groups, true, true)?;
+            let ms = mid_side(lr);
+            let joint = plan(&ms, true, bytes, groups, true, true)?;
+            if choose_ms(
+                last_ms,
+                squared_error(&independent, lr, groups),
+                squared_error(&joint, lr, groups),
+            ) {
+                write_plan(joint, out)
+            } else {
+                write_plan(independent, out)
+            }
+        }
     }
 }
 
@@ -751,10 +786,10 @@ mod transform_tests {
         assert!(std::mem::size_of::<Encoder>() <= 16_384);
     }
 
-    fn quantized(lr: &Spectrum, rate: usize, last_ms: &mut Option<bool>) -> Spectrum {
-        let bytes = rate * 5 / 4;
-        let groups = active_groups(bytes);
-        let ms = pack(*last_ms, lr, groups, &mut [0; MAX_BYTES][..bytes]).unwrap();
+    fn quantized(lr: &Spectrum, rate: u32, last_ms: &mut Option<bool>) -> Spectrum {
+        let (bytes, groups) = rate_profile(rate).unwrap();
+        let frame = &mut [0; MAX_BYTES][..bytes];
+        let ms = pack(StereoPolicy::Auto, *last_ms, lr, groups, frame).unwrap();
         *last_ms = Some(ms);
         // Recreate the plan selected by pack, including promotion and trimming.
         let joint = mid_side(lr);
@@ -781,7 +816,7 @@ mod transform_tests {
         })
     }
 
-    fn round_trip(rate: Option<usize>, reference: bool) -> (f64, f64) {
+    fn round_trip(rate: Option<u32>, reference: bool) -> (f64, f64) {
         let mut enc = Encoder::new();
         let mut seed = 73;
         let mut tail = [[0.; N]; 2];
@@ -887,13 +922,29 @@ mod transform_tests {
 }
 
 #[test]
+fn supported_rate_profiles() {
+    for (rate, bytes, groups) in [
+        (320, 400, 6),
+        (528, 660, 7),
+        (640, 800, 7),
+        (704, 880, 7),
+        (960, 1200, 8),
+    ] {
+        assert_eq!(rate_profile(rate), Some((bytes, groups)));
+    }
+    for rate in [0, 319, 480, 961, u32::MAX] {
+        assert_eq!(rate_profile(rate), None);
+    }
+}
+
+#[test]
 fn bandlimit_groups_by_bitrate() {
     let mut spec = [[0.; N]; 2];
     for row in &mut spec {
         row[256..].fill(1_000_000.);
     }
-    for bytes in [400, 660, 800, 880, 1200] {
-        let groups = active_groups(bytes);
+    for rate in [320, 528, 640, 704, 960] {
+        let (bytes, groups) = rate_profile(rate).unwrap();
         let p = plan(&spec, false, bytes, groups, true, true).unwrap();
         for ch in 0..2 {
             match bytes {
@@ -1140,15 +1191,15 @@ fn correlated_noise_at_320_kbps() {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         seed as i32 as f32 / 2147483648.
     });
-    let mut frame = [0; 400];
+    let (bytes, groups) = rate_profile(320).unwrap();
+    let mut frame = [0; MAX_BYTES];
     let pcm: [f32; 2 * N] = std::array::from_fn(|i| noise[i / 2]);
     let mut enc = Encoder::new();
     let lr = enc.spectra(&pcm, &mut [[0.; 2 * N]; 2]);
-    assert_eq!(enc.encode(&pcm, 320, &mut frame), Ok(400));
-    let groups = active_groups(400);
+    assert_eq!(enc.encode(&pcm, 320, &mut frame), Ok(bytes));
     let ms = mid_side(&lr);
-    let independent = plan(&lr, false, frame.len(), groups, true, true).unwrap();
-    let joint = plan(&ms, true, frame.len(), groups, true, true).unwrap();
+    let independent = plan(&lr, false, bytes, groups, true, true).unwrap();
+    let joint = plan(&ms, true, bytes, groups, true, true).unwrap();
     let (chosen, other) = if frame[1] & 0x80 != 0 {
         (joint, independent)
     } else {
@@ -1163,10 +1214,37 @@ fn correlated_noise_at_320_kbps() {
 }
 
 #[test]
+fn reset_preserves_forced_policy() {
+    for policy in [StereoPolicy::LeftRight, StereoPolicy::MidSide] {
+        let mut enc = Encoder::with_stereo(policy);
+        let mut frame = [0; MAX_BYTES];
+        for _ in 0..2 {
+            enc.encode(&[0.5; 2 * N], 320, &mut frame).unwrap();
+            assert_eq!(enc.last_ms, Some(policy == StereoPolicy::MidSide));
+            assert_ne!(enc.previous, [[0.; N]; 2]);
+            enc.reset();
+            assert_eq!(enc.stereo, policy);
+            assert_eq!(enc.last_ms, None);
+            assert_eq!(enc.previous, [[0.; N]; 2]);
+        }
+    }
+}
+
+#[test]
 fn planning_budget_error_leaves_output_untouched() {
-    let mut out = [11; HEADER / 8];
-    assert_eq!(pack(None, &[[0.; N]; 2], 7, &mut out), Err(Error::Budget));
-    assert_eq!(out, [11; HEADER / 8]);
+    let (_, groups) = rate_profile(528).unwrap();
+    for policy in [
+        StereoPolicy::Auto,
+        StereoPolicy::LeftRight,
+        StereoPolicy::MidSide,
+    ] {
+        let mut out = [11; HEADER / 8];
+        assert_eq!(
+            pack(policy, None, &[[0.; N]; 2], groups, &mut out),
+            Err(Error::Budget)
+        );
+        assert_eq!(out, [11; HEADER / 8]);
+    }
 }
 
 #[test]

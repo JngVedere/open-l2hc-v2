@@ -4,7 +4,7 @@
 on `std` and forbids unsafe code. The [wire tests](../tests/vectors.rs) and
 [offline benchmark](../examples/bench.rs) consume the public API.
 
-## Signal path
+## Signal path (StereoPolicy::Auto)
 
 ```mermaid
 flowchart TD
@@ -17,7 +17,10 @@ flowchart TD
     pick -- "selected plan" --> frame["Header, magnitudes, signs<br/>zero padding"]
 ```
 
-Both plans use the same [bit budget and group weights](bitstream.md).
+Only `StereoPolicy::Auto` builds and compares both plans. Forced `LeftRight`
+and `MidSide` build only the requested plan and skip hysteresis. All policies
+use the same [bit budget and group weights](bitstream.md). The internal
+`rate_profile(kbps)` validates the rate and supplies frame bytes and active groups.
 The encoder returns raw frames; [A2DP transport](a2dp.md) runs outside the crate.
 
 ## One call
@@ -33,7 +36,7 @@ sequenceDiagram
     alt Invalid arguments
         Encoder-->>App: Bitrate, Output or Input error
     else Valid arguments
-        Encoder->>Planner: Analyze overlap and compare stereo plans
+        Encoder->>Planner: Analyze overlap and plan according to stereo policy
         opt Plan selected
             Planner->>Writer: Clear frame slice and write bits
             Writer-->>Planner: Write result
@@ -52,7 +55,9 @@ sequenceDiagram
 
 `last_ms` starts unset. A successful call saves the chosen mode and the
 current clamped, scaled PCM. Errors preserve both. A reset clears both
-without rebuilding the window or transform coefficients.
+without changing the encoder's `stereo: StereoPolicy` or rebuilding the window
+or transform coefficients. The hysteresis transitions below apply only to
+`StereoPolicy::Auto`.
 
 ```mermaid
 stateDiagram-v2
