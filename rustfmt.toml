@@ -1,0 +1,1 @@
+# Use default rustfmt settings; prevent inheriting a parent workspace's rustfmt.toml.
