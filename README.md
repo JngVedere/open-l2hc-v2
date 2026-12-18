@@ -26,6 +26,8 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | [Guide](docs/README.md) | [Usage](docs/usage.md) | [Architecture](docs/architecture.md) | [Bitstream](docs/bitstream.md) · [A2DP](docs/a2dp.md) | [Notes](docs/notes/) |
 
+See [Contributing](CONTRIBUTING.md) for clean-room requirements and pre-PR checks.
+
 ## Quick start
 
 [Add the crate to your project](docs/usage.md#using-the-encoder), then encode one frame:

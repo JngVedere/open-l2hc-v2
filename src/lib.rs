@@ -50,6 +50,25 @@ pub enum Error {
     Budget,
 }
 
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Bitrate => {
+                f.write_str("unsupported bitrate; expected 320, 528, 640, or 960 kbps")
+            }
+            Error::FrameSize => write!(
+                f,
+                "frame size must be between {MIN_BYTES} and {MAX_BYTES} bytes"
+            ),
+            Error::Input => write!(f, "expected {} finite interleaved PCM samples", 2 * SAMPLES),
+            Error::Output => f.write_str("output buffer is too small for the requested frame"),
+            Error::Budget => f.write_str("frame exceeds the available bit budget"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
 const M: usize = N / 2;
 type Complex = (f32, f32);
 
@@ -1343,6 +1362,19 @@ fn planning_budget_error_leaves_output_untouched() {
             Err(Error::Budget)
         );
         assert_eq!(out, [11; HEADER / 8]);
+    }
+}
+
+#[test]
+fn error_display_messages() {
+    for (e, key) in [
+        (Error::Bitrate, "960 kbps"),
+        (Error::FrameSize, "120 and 1200"),
+        (Error::Input, "960 finite"),
+        (Error::Output, "too small"),
+        (Error::Budget, "bit budget"),
+    ] {
+        assert!(e.to_string().contains(key), "{e:?}");
     }
 }
 
