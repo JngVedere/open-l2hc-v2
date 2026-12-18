@@ -89,13 +89,13 @@ is about 13.6 KB; a unit test requires `size_of::<Encoder>() <= 16_384`.
 That bound excludes stack scratch space and caller buffers. Recorded mean
 encode times were about 31–60 µs per 10,000 µs frame, not a deadline guarantee.
 
-- **27 unit tests** cover transform accuracy, overlap cancellation, rate
+- **28 unit tests** cover transform accuracy, overlap cancellation, rate
   profiles, bit allocation, stereo hysteresis and state preservation.
   Relative DCT-IV error must stay below `1e-6`, unquantized round-trip SNR
   above 110 dB and quantized SNR within 0.01 dB of the direct reference.
   They also verify that `encode()` and `encode_bytes()` produce identical
   output for the four standard profiles.
-- **15 integration tests** check the wire format, band limits, stereo
+- **16 integration tests** check the wire format, band limits, stereo
   policies, reset behavior and validation errors. Explicit `Auto` must
   match `Encoder::new()` byte for byte at the five tested frame sizes.
 - The benchmark times encoding and hashes the emitted bytes. Compare the

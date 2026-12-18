@@ -378,3 +378,21 @@ fn errors_and_no_partial_writes() {
     );
     assert_eq!(out, [11; MAX_BYTES]);
 }
+
+#[test]
+fn errors_propagate_through_box_dyn_error() {
+    fn propagate(bytes: bool) -> Result<(), Box<dyn std::error::Error>> {
+        let mut enc = Encoder::new();
+        if bytes {
+            enc.encode_bytes(&[], 119, &mut [])?;
+        } else {
+            enc.encode(&[], 480, &mut [])?;
+        }
+        Ok(())
+    }
+    for bytes in [false, true] {
+        let e = propagate(bytes).unwrap_err();
+        assert!(!e.to_string().is_empty());
+        assert!(e.downcast_ref::<Error>().is_some());
+    }
+}

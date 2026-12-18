@@ -138,7 +138,7 @@ slice cleared or partially written. Send only `&out[..n]` after success.
   - `Auto`: Compare L/R and M/S plans with 5% switching hysteresis.
   - `LeftRight`: Always encode L/R independently.
   - `MidSide`: Always encode M/S (`(L+R)/2`, `(L-R)/2`).
-- `Error` (`#[non_exhaustive]`, `Debug`, `PartialEq`, `Eq`):
+- `Error` (`#[non_exhaustive]`, `Debug`, `Display`, `PartialEq`, `Eq`, `std::error::Error`):
   - `Bitrate`, `FrameSize`, `Input`, `Output`, `Budget` (see [Errors and retries](#errors-and-retries)).
 
 ### `Encoder` methods
