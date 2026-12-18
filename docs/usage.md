@@ -121,3 +121,32 @@ slice cleared or partially written. Send only `&out[..n]` after success.
 - **Why 704 kbps (880 bytes)?** At the [example MTU](a2dp.md#media-packets), an
   880-byte frame fits in one packet, while a 1200-byte frame needs two. Use
   `encode_bytes(&pcm, 880, &mut out)`.
+
+## API reference
+
+### Constants
+
+| Name | Type | Value | Meaning |
+| --- | --- | ---: | --- |
+| `SAMPLES` | `usize` | `480` | Samples per channel in one 10 ms frame at 48 kHz (`input.len()` is `2 * SAMPLES` = `960`). |
+| `MIN_BYTES` | `usize` | `120` | Minimum raw frame size accepted by `encode_bytes()` (96 kbps; single-sink observation). |
+| `MAX_BYTES` | `usize` | `1200` | Maximum raw frame size accepted by `encode_bytes()` (960 kbps). |
+
+### Types
+
+- `StereoPolicy` (`#[non_exhaustive]`, `Default = Auto`):
+  - `Auto`: Compare L/R and M/S plans with 5% switching hysteresis.
+  - `LeftRight`: Always encode L/R independently.
+  - `MidSide`: Always encode M/S (`(L+R)/2`, `(L-R)/2`).
+- `Error` (`#[non_exhaustive]`, `Debug`, `PartialEq`, `Eq`):
+  - `Bitrate`, `FrameSize`, `Input`, `Output`, `Budget` (see [Errors and retries](#errors-and-retries)).
+
+### `Encoder` methods
+
+| Method | Parameters & allowed values | Returns | Possible errors |
+| --- | --- | --- | --- |
+| `Encoder::new()` / `Default::default()` | None | `Encoder` (`StereoPolicy::Auto`) | — |
+| `Encoder::with_stereo(policy)` | `policy: StereoPolicy` (`Auto`, `LeftRight`, `MidSide`) | `Encoder` (policy fixed for lifetime) | — |
+| `encode(&mut self, input, kbps, out)` | `input: &[f32]` (len `960`, interleaved `L,R`, finite, clamped to `[-1.0, 1.0]`); `kbps: u32` (`320`, `528`, `640`, or `960`); `out: &mut [u8]` (len `>= kbps * 10 / 8`) | `Result<usize, Error>` (bytes written) | `Bitrate`, `Output`, `Input`, `Budget` |
+| `encode_bytes(&mut self, input, bytes, out)` | `input: &[f32]` (same as above); `bytes: usize` (`MIN_BYTES..=MAX_BYTES`, i.e. `120..=1200`); `out: &mut [u8]` (len `>= bytes`) | `Result<usize, Error>` (bytes written `== bytes`) | `FrameSize`, `Output`, `Input`, `Budget` |
+| `reset(&mut self)` | None (clears PCM overlap & last stereo mode; keeps `StereoPolicy`) | `()` | — |
