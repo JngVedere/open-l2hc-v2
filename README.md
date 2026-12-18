@@ -37,8 +37,14 @@ fn main() -> Result<(), Error> {
     let mut encoder = Encoder::new();
     let pcm = [0.0_f32; 2 * SAMPLES];
     let mut out = [0_u8; MAX_BYTES];
+
+    // Standard CIE profile: 640 kbps
     let n = encoder.encode(&pcm, 640, &mut out)?;
     assert_eq!(n, 800);
+
+    // Alternatively, replace the two lines above with:
+    // let n = encoder.encode_bytes(&pcm, 880, &mut out)?;
+    // assert_eq!(n, 880); // 704 kbps
     Ok(())
 }
 ```
@@ -92,7 +98,8 @@ cargo doc --no-deps
 cargo run --release --example bench 500
 ```
 
-The offline benchmark encodes 500 frames with the command above (default: 3000, minimum: 100).
+The command above encodes 500 frames per bitrate (2,500 total). The default is
+3,000 frames per bitrate, with a minimum of 100.
 It reports timing and an output hash for each bitrate.
 
 ## Scope and licensing

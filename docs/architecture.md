@@ -34,8 +34,13 @@ sequenceDiagram
     participant Encoder
     participant Planner
     participant Writer
-    App->>Encoder: encode(input, kbps, out) or encode_bytes(input, bytes, out)
-    Encoder->>Encoder: Validate arguments (encode maps kbps to bytes first)
+    alt Standard CIE profile
+        App->>Encoder: encode(input, kbps, out)
+        Encoder->>Encoder: Map supported kbps to bytes or return Bitrate
+    else Explicit frame size
+        App->>Encoder: encode_bytes(input, bytes, out)
+    end
+    Encoder->>Encoder: Validate frame size, output and input
     alt Invalid arguments
         Encoder-->>App: Bitrate, FrameSize, Output or Input error
     else Valid arguments
@@ -88,9 +93,10 @@ encode times were about 31–60 µs per 10,000 µs frame, not a deadline guarant
   profiles, bit allocation, stereo hysteresis and state preservation.
   Relative DCT-IV error must stay below `1e-6`, unquantized round-trip SNR
   above 110 dB and quantized SNR within 0.01 dB of the direct reference.
+  They also verify that `encode()` and `encode_bytes()` produce identical
+  output for the four standard profiles.
 - **15 integration tests** check the wire format, band limits, stereo
   policies, reset behavior and validation errors. Explicit `Auto` must
-  match `Encoder::new()` byte for byte at all five frame sizes, and
-  `encode(kbps)` must match `encode_bytes()` for the four standard profiles.
+  match `Encoder::new()` byte for byte at the five tested frame sizes.
 - The benchmark times encoding and hashes the emitted bytes. Compare the
   [500-frame reference results](bitstream.md#offline-reference) separately from listening tests.

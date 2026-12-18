@@ -4,8 +4,9 @@
 //!
 //! Pass normalized, interleaved stereo PCM ([`SAMPLES`] per channel) to
 //! [`Encoder::encode`] at one of the four A2DP CIE standard profiles (320, 528,
-//! 640 or 960 kbps), or to [`Encoder::encode_bytes`] for any non-standard frame
-//! size in [`MIN_BYTES`]`..=`[`MAX_BYTES`] (for example 880 B, i.e. 704 kbps).
+//! 640 or 960 kbps), or to [`Encoder::encode_bytes`] for any frame size in
+//! [`MIN_BYTES`]`..=`[`MAX_BYTES`], including standard sizes (for example, 880 B
+//! corresponds to 704 kbps).
 //! Both return the number of bytes written. Reuse the encoder across frames and
 //! call [`Encoder::reset`] between streams.
 //!
@@ -19,11 +20,13 @@
 
 use std::f64::consts::PI;
 
+/// Samples per channel in one 10 ms frame at 48 kHz.
 pub const SAMPLES: usize = 480;
 /// Smallest frame accepted by [`Encoder::encode_bytes`]. This is the lower bound
 /// observed on one tested sink in the 48 kHz / 10 ms high-rate mode (120 B played,
 /// 119 B was silent); other sinks may need larger frames.
 pub const MIN_BYTES: usize = 120;
+/// Largest frame accepted by [`Encoder::encode_bytes`] (1200 B, 960 kbps).
 pub const MAX_BYTES: usize = 1200;
 const N: usize = SAMPLES;
 const HEADER: usize = 21 + 2 * (32 * 5 + 6);
@@ -39,8 +42,11 @@ pub enum Error {
     Bitrate,
     /// `bytes` is outside [`MIN_BYTES`]`..=`[`MAX_BYTES`].
     FrameSize,
+    /// `input` is not `2 * SAMPLES` finite samples.
     Input,
+    /// `out` is shorter than the requested frame size.
     Output,
+    /// The frame does not fit the bit budget.
     Budget,
 }
 
@@ -164,7 +170,9 @@ pub enum StereoPolicy {
     /// Compare both plans with 5% switching hysteresis.
     #[default]
     Auto,
+    /// Always code left and right channels independently.
     LeftRight,
+    /// Always code mid and side channels.
     MidSide,
 }
 
@@ -216,6 +224,7 @@ impl Encoder {
         }
     }
 
+    /// Clear the previous PCM block and stereo decision; the stereo policy is kept.
     pub fn reset(&mut self) {
         self.previous.fill([0.; N]);
         self.last_ms = None;
@@ -234,8 +243,10 @@ impl Encoder {
         self.encode_bytes(input, bytes, out)
     }
 
-    /// Normalized interleaved stereo into exactly `bytes` bytes of `out`. State
-    /// advances only on success.
+    /// Normalized interleaved stereo into exactly `bytes` bytes of `out`.
+    ///
+    /// Accepts `MIN_BYTES..=MAX_BYTES`, including standard profile sizes. Returns
+    /// `Error::FrameSize` outside this range. Encoder state advances only on success.
     pub fn encode_bytes(
         &mut self,
         input: &[f32],

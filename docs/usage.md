@@ -59,9 +59,18 @@ or on an explicit adaptive bitrate (ABR) reset.
 
 `encode_bytes(&pcm, bytes, &mut out)` writes exactly `bytes` bytes for any
 `MIN_BYTES..=MAX_BYTES` (120 to 1200). For example, 880 bytes is 704 kbps,
-which `encode()` rejects with `Error::Bitrate`. For the four standard
-profiles, `encode(kbps)` and `encode_bytes(kbps × 10 / 8)` produce identical
-bytes.
+which `encode()` rejects with `Error::Bitrate`:
+
+```rust
+let n = encoder.encode_bytes(&pcm, 880, &mut out)?;
+send(&out[..n]);
+```
+
+Use this instead of `encode()` for a fixed 880-byte frame (704 kbps).
+
+For the four standard profiles, `encode()` and `encode_bytes()` produce
+identical bytes given the same PCM, stereo policy and encoder state, with
+`bytes = kbps × 10 / 8`.
 
 | Frame bytes | Active groups | Upper band edge (kHz) |
 | ---: | ---: | ---: |
