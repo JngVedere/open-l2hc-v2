@@ -86,8 +86,9 @@ existing observations and open checks.
 
 ## Pull requests
 
-Keep each pull request small and focused. Describe the motivation, what
-changed and how you verified it. Add or update tests for changed behavior
+Open pull requests against the `develop` branch; `main` is updated only for
+releases. Keep each pull request small and focused. Describe the motivation,
+what changed and how you verified it. Add or update tests for changed behavior
 and keep the relevant documentation in sync.
 
 ## Licensing
