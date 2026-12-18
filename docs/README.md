@@ -13,6 +13,7 @@ The transmitter negotiates the stream and packetizes that frame.
 | Check codec negotiation, MTU or fragmentation | [A2DP](a2dp.md) |
 | Understand the evidence and licensing boundaries | [Clean-room practice](notes/01-clean-room.md) |
 | Check device results and failed trials | [Hardware experiments](notes/02-hardware-experiments.md) |
+| Prepare a pull request | [Contributing](../CONTRIBUTING.md) |
 
 Playback is verified at 320, 528, 640, 704 and 960 kbps, and down to 120-byte frames, on a single tested L2HC V2 sink.
 Other sinks remain unverified.
