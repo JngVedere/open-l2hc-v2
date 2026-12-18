@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  stable:
+    name: Rust stable
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --release
+      - run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Bench output hashes
+        run: |
+          cargo run --release --example bench 500 | tee bench.log
+          fail=0
+          for want in 320:ffdb7911d6e2d004 528:5690e5d65bee0eed 640:dc4a53dac158705d 704:6694dcd43fdd4446 960:340d01f1abddde50; do
+            rate=${want%%:*}; hash=${want##*:}
+            line=$(grep "^$rate kbps " bench.log || true)
+            if [ -z "$line" ]; then echo "::error::missing bench row for $rate kbps"; fail=1
+            elif [ "${line##*hash=}" != "$hash" ]; then echo "::error::$rate kbps hash ${line##*hash=} != $hash"; fail=1
+            fi
+          done
+          exit $fail
+
+  msrv:
+    name: Rust MSRV
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - run: cargo test --release

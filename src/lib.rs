@@ -16,6 +16,19 @@
 //! Playback has been verified on a single tested L2HC V2 sink at 320, 528, 640,
 //! 704 and 960 kbps, and at frame sizes down to 120 B; other devices remain
 //! unverified.
+//!
+//! ```
+//! use open_l2hc::{Encoder, MAX_BYTES, SAMPLES};
+//!
+//! let mut enc = Encoder::new();
+//! let pcm = [0.0_f32; 2 * SAMPLES];
+//! let mut out = [0_u8; MAX_BYTES];
+//! let n = enc.encode(&pcm, 640, &mut out)?;
+//! assert_eq!(n, 800);
+//! let m = enc.encode_bytes(&pcm, 880, &mut out)?;
+//! assert_eq!(m, 880);
+//! # Ok::<(), open_l2hc::Error>(())
+//! ```
 #![forbid(unsafe_code)]
 
 use std::f64::consts::PI;
@@ -35,6 +48,7 @@ const HEADER: usize = 21 + 2 * (32 * 5 + 6);
 const EDGES: [usize; 9] = [0, 6, 26, 62, 112, 176, 256, 352, N];
 const GROUP_WEIGHT: [f64; 8] = [0.75, 1.0, 1.4, 1.4, 0.8, 0.45, 0.2, 0.06];
 
+/// Reasons an encode call can fail.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
@@ -195,12 +209,26 @@ pub enum StereoPolicy {
     MidSide,
 }
 
+/// Stateful frame encoder.
+///
+/// It keeps the previous PCM block and stereo decision, so reuse one instance
+/// across consecutive frames of a stream and call [`Encoder::reset`] at each
+/// stream boundary.
 pub struct Encoder {
     stereo: StereoPolicy,
     previous: [[f32; N]; 2],
     window: [f32; 2 * N],
     dct: Dct4,
     last_ms: Option<bool>,
+}
+
+impl std::fmt::Debug for Encoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Encoder")
+            .field("stereo", &self.stereo)
+            .field("last_ms", &self.last_ms)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Encoder {
@@ -228,6 +256,7 @@ fn hra_window() -> [f32; 2 * N] {
 }
 
 impl Encoder {
+    /// Create an encoder with the default [`StereoPolicy::Auto`] policy.
     pub fn new() -> Self {
         Self::with_stereo(StereoPolicy::Auto)
     }
@@ -841,6 +870,12 @@ mod transform_tests {
         for (v, w) in transform(mix(x, y)).into_iter().zip(expected) {
             assert!((v - w).abs() < limit);
         }
+    }
+
+    #[test]
+    fn encoder_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Encoder>();
     }
 
     #[test]

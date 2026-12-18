@@ -6,6 +6,8 @@ rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/JngVedere/open-l2hc-v2"
 description = "Work-in-progress clean-room Rust encoder for L2HC 2.0 audio"
+keywords = ["l2hc", "audio", "codec", "encoder", "bluetooth"]
+categories = ["multimedia::audio", "multimedia::encoding"]
 
 [lints.rust]
 unsafe_code = "forbid"

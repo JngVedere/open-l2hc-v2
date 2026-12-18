@@ -53,6 +53,9 @@ Compare the output hashes with the
 [500-frame reference results](docs/bitstream.md#offline-reference)
 using the same stereo policy, frame count and rate order.
 
+Before the first crates.io release, also run `cargo publish --dry-run` to
+check the package metadata and contents.
+
 Explain and document any change to the bitstream or output hashes.
 Include the affected rates and before-and-after hashes in the pull
 request. Update the reference results and wire-format documentation
