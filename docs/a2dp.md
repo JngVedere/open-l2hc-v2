@@ -53,7 +53,8 @@ the flag: `max_raw = 882` bytes. The packetizer computes
 
 The normal ABR ladder uses shared rates from `320 / 640 / 960`. Insert
 704 immediately below 960 only when 960 is shared and `max_raw >= 880`.
-704 is a single-packet operating point, **not** a CIE bitrate bit.
+704 is a single-packet operating point, **not** a CIE bitrate bit, so
+`encode()` rejects it; produce it with `encode_bytes(&pcm, 880, &mut out)`.
 The encoder's [stereo policy](usage.md#stereo-policy) does not change
 the CIE, frame length or fragmentation rules.
 528 is available for fixed-rate use but omitted from the normal ladder.

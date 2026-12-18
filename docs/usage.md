@@ -24,6 +24,9 @@ For a sign-extended, right-aligned 24-bit value, omit the shift.
 
 ## Encode a continuous stream
 
+`encode()` takes one of the four standard profiles. Use `encode_bytes()` for
+other frame sizes (see [Frame sizes](#frame-sizes)).
+
 ```rust
 use open_l2hc::{Encoder, Error, MAX_BYTES, SAMPLES};
 
@@ -50,8 +53,24 @@ or on an explicit adaptive bitrate (ABR) reset.
 | 320 | 400 | 12.8 |
 | 528 | 660 | 17.6 |
 | 640 | 800 | 17.6 |
-| 704 | 880 | 17.6 |
 | 960 | 1200 | 24.0 |
+
+## Frame sizes
+
+`encode_bytes(&pcm, bytes, &mut out)` writes exactly `bytes` bytes for any
+`MIN_BYTES..=MAX_BYTES` (120 to 1200). For example, 880 bytes is 704 kbps,
+which `encode()` rejects with `Error::Bitrate`. For the four standard
+profiles, `encode(kbps)` and `encode_bytes(kbps × 10 / 8)` produce identical
+bytes.
+
+| Frame bytes | Active groups | Upper band edge (kHz) |
+| ---: | ---: | ---: |
+| 120–400 | 6 | 12.8 |
+| 401–1199 | 7 | 17.6 |
+| 1200 | 8 | 24.0 |
+
+On the single tested sink, a 120-byte frame played and a 119-byte frame was
+silent. `MIN_BYTES` records that observation, not a guarantee for other sinks.
 
 ## Stereo policy
 
@@ -69,8 +88,9 @@ and previous mode without changing the policy.
 
 | Error | Cause and action |
 | --- | --- |
-| `Error::Bitrate` | Unsupported kbps. Choose a row above. |
-| `Error::Output` | Output slice too short. Allocate `MAX_BYTES` (1200) for any rate. |
+| `Error::Bitrate` | `encode()` kbps is not 320, 528, 640 or 960. Pick a row above or use `encode_bytes()`. |
+| `Error::FrameSize` | `encode_bytes()` size is outside `MIN_BYTES..=MAX_BYTES` (120–1200). |
+| `Error::Output` | Output slice too short. Allocate `MAX_BYTES` (1200) for any frame size. |
 | `Error::Input` | Wrong length, NaN or positive/negative infinity. Check the PCM source. |
 | `Error::Budget` | Planning or writing exceeded the bit budget. Discard the output. |
 
@@ -89,5 +109,6 @@ slice cleared or partially written. Send only `&out[..n]` after success.
   `[-1.0, 1.0]` are clamped, not rejected.
 - **Can I switch rates without resetting?** Yes. Pass the new rate on the next
   frame. A normal ABR adjustment does not interrupt the overlap.
-- **Why 704 kbps?** At the [example MTU](a2dp.md#media-packets), an
-  880-byte frame fits in one packet, while a 1200-byte frame needs two.
+- **Why 704 kbps (880 bytes)?** At the [example MTU](a2dp.md#media-packets), an
+  880-byte frame fits in one packet, while a 1200-byte frame needs two. Use
+  `encode_bytes(&pcm, 880, &mut out)`.

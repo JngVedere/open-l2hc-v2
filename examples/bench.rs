@@ -22,7 +22,12 @@ fn main() {
                 *s = (seed as i32) as f32 / 4294967296.;
             }
             let start = Instant::now();
-            let n = enc.encode(black_box(&pcm), rate, &mut frame).unwrap();
+            let n = if rate == 704 {
+                enc.encode_bytes(black_box(&pcm), 880, &mut frame)
+            } else {
+                enc.encode(black_box(&pcm), rate, &mut frame)
+            }
+            .unwrap();
             ns.push(start.elapsed().as_nanos() as u64);
             assert_eq!(n, rate as usize * 5 / 4);
             hash = frame[..n]

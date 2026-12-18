@@ -7,14 +7,14 @@ Currently supports 48 kHz stereo with 10 ms frames. Support for additional sampl
 
 It uses only `std`, has no external dependencies, and enforces `#![forbid(unsafe_code)]`.
 It computes the analysis window and transform basis at initialization
-without vendor libraries or extracted lookup tables.
+from closed-form mathematics without vendor libraries.
 
 ## How it fits together
 
 ```mermaid
 flowchart LR
     pcm["48 kHz stereo PCM"] --> enc["L2HC encoder"]
-    enc --> raw["Raw frame<br/>10 ms, 400–1200 bytes"]
+    enc --> raw["Raw frame<br/>10 ms, 120–1200 bytes"]
     raw --> tx["A2DP transmitter"]
     tx --> sink["L2HC V2 sink"]
     enc -.-> check["Offline tests and benchmark"]
@@ -37,8 +37,8 @@ fn main() -> Result<(), Error> {
     let mut encoder = Encoder::new();
     let pcm = [0.0_f32; 2 * SAMPLES];
     let mut out = [0_u8; MAX_BYTES];
-    let n = encoder.encode(&pcm, 704, &mut out)?;
-    assert_eq!(n, 880);
+    let n = encoder.encode(&pcm, 640, &mut out)?;
+    assert_eq!(n, 800);
     Ok(())
 }
 ```
@@ -46,17 +46,28 @@ fn main() -> Result<(), Error> {
 Replace the silence with 480 normalized samples per channel, interleaved
 left/right. Use only `&out[..n]` as the encoded frame. Reuse the encoder
 across frames and call `reset()` between streams.
+`encode()` accepts the four A2DP CIE standard profiles below. For any other
+frame size from `MIN_BYTES` (120) to `MAX_BYTES` (1200), call
+`encode_bytes(&pcm, bytes, &mut out)`; for example, 880 bytes is 704 kbps.
 `Encoder::new()` uses [automatic stereo selection](docs/usage.md#stereo-policy).
 
 ## Supported rates
+
+`encode()` accepts these standard profiles. Any other `kbps`, including 704,
+returns `Error::Bitrate`.
 
 | Bitrate (kbps) | Bytes per frame | Band limit (kHz) |
 | ---: | ---: | ---: |
 | 320 | 400 | 12.8 |
 | 528 | 660 | 17.6 |
 | 640 | 800 | 17.6 |
-| 704 | 880 | 17.6 |
 | 960 | 1200 | 24 |
+
+`encode_bytes()` accepts any size from 120 to 1200 bytes and returns
+`Error::FrameSize` outside that range. Active bands follow the size:
+120–400 bytes use six groups (12.8 kHz), 401–1199 bytes seven (17.6 kHz)
+and 1200 bytes all eight (24 kHz). A frame of 880 bytes (704 kbps) is not a
+standard profile but fits one packet at a common MTU.
 
 ## Algorithm
 
@@ -88,7 +99,8 @@ It reports timing and an output hash for each bitrate.
 
 Only the stereo high-rate subset above is implemented. Playback has been
 verified on a single tested L2HC V2 sink at 320, 528, 640, 704 and 960 kbps.
-Broad device compatibility remains unverified.
+On that sink a 120-byte frame played and a 119-byte frame was silent, hence
+`MIN_BYTES = 120`. Broad device compatibility remains unverified.
 
 This independent clean-room project is not affiliated with or endorsed by
 Huawei. All trademarks belong to their respective owners. The software

@@ -14,10 +14,12 @@ L2HC V2 sink. Capability discovery recorded SEID 26 and CIE suffix
 | T9-4 | Normalize the asymmetric window to satisfy Princen–Bradley overlap | Clean playback after the four changes |
 | A1–A3 | Replace the roughly 922 KB direct matrix with an `O(N log N)` FFT implementation | About 13.6 KB encoder state and 3.5× speedup; playback parity on the test sink |
 | Rate sweep | Test each supported 48 kHz rate, including the single-packet ABR step | Playback verified at 320, 528, 640, 704 and 960 kbps |
+| Frame-size floor | Shrink the frame below 400 bytes in the 48 kHz / 10 ms high-rate mode | 120 B played; 119 B was silent (`MIN_BYTES = 120`) |
 | Perceptual weighting | Apply `GROUP_WEIGHT` to prioritize midrange error without changing the wire layout | Listening improvement verified at all five rates |
 
 The rate sweep establishes playback at all five bitrates, not separate
-hardware validation of each stereo policy.
+hardware validation of each stereo policy. The 120/119 B result comes from
+a single sink and does not guarantee other sinks accept such small frames.
 
 The FFT comparison was offline: relative DCT-IV error below `1e-6` and
 quantized SNR difference below 0.01 dB versus the direct reference.

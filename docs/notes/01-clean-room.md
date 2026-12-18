@@ -13,7 +13,7 @@ not sink requirements.
 | [Black-box playback](02-hardware-experiments.md) | What the tested device played, not its internal algorithm |
 
 Do not use vendor binaries, disassembly, or
-vendor-extracted lookup tables, Huffman tables or band boundaries.
+proprietary data tables, Huffman tables or band boundaries from third parties.
 Do not copy or translate outside code, comments or implementation structure.
 Record observable facts in your own words,
 separating observations from design choices and hypotheses.

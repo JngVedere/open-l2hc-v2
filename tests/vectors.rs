@@ -1,4 +1,4 @@
-use open_l2hc::{Encoder, Error, MAX_BYTES, SAMPLES, StereoPolicy};
+use open_l2hc::{Encoder, Error, MAX_BYTES, MIN_BYTES, SAMPLES, StereoPolicy};
 use std::f32::consts::TAU;
 
 // Independent reader for the emitted high-rate subset. No access to encoder
@@ -69,15 +69,15 @@ fn stereo_tones_and_reset() {
     let input: Vec<_> = (0..SAMPLES)
         .flat_map(|i| [1000., 3000.].map(|hz| 0.5 * (TAU * i as f32 * hz / 48000.).sin()))
         .collect();
-    for rate in [320, 528, 640, 704, 960] {
+    for bytes in [400, 660, 800, 880, 1200] {
         encoder.reset();
-        let n = encoder.encode(&input, rate, &mut frame).unwrap();
-        assert_eq!(n, rate as usize * 5 / 4);
+        let n = encoder.encode_bytes(&input, bytes, &mut frame).unwrap();
+        assert_eq!(n, bytes);
         let first = frame;
-        encoder.encode(&input, rate, &mut frame).unwrap();
+        encoder.encode_bytes(&input, bytes, &mut frame).unwrap();
         assert_ne!(&first[..n], &frame[..n]);
         let (ms, bins, ..) = parse(&frame[..n]);
-        assert!(!ms, "{rate}");
+        assert!(!ms, "{bytes}");
         for (channel, center) in bins.iter().zip([20usize, 60]) {
             let peak = channel
                 .iter()
@@ -86,11 +86,11 @@ fn stereo_tones_and_reset() {
                 .unwrap();
             assert!(
                 peak.1.abs() > 0 && peak.0.abs_diff(center) <= 1,
-                "{rate}: {peak:?}"
+                "{bytes}: {peak:?}"
             );
         }
         encoder.reset();
-        encoder.encode(&input, rate, &mut frame).unwrap();
+        encoder.encode_bytes(&input, bytes, &mut frame).unwrap();
         assert_eq!(first, frame);
     }
 }
@@ -101,13 +101,13 @@ fn explicit_auto_matches_new_at_all_rates() {
     let mut auto = Encoder::with_stereo(StereoPolicy::Auto);
     let mut expected = [0; MAX_BYTES];
     let mut actual = [0; MAX_BYTES];
-    for rate in [320, 528, 640, 704, 960] {
+    for bytes in [400, 660, 800, 880, 1200] {
         for right in [1., 3.] {
             let pcm: Vec<_> = (0..SAMPLES)
                 .flat_map(|i| [1., right].map(|khz| 0.5 * (TAU * i as f32 * khz / 48.).sin()))
                 .collect();
-            let n = default.encode(&pcm, rate, &mut expected).unwrap();
-            assert_eq!(auto.encode(&pcm, rate, &mut actual), Ok(n));
+            let n = default.encode_bytes(&pcm, bytes, &mut expected).unwrap();
+            assert_eq!(auto.encode_bytes(&pcm, bytes, &mut actual), Ok(n));
             assert_eq!(&actual[..n], &expected[..n]);
         }
     }
@@ -189,12 +189,12 @@ fn only_full_band_restores_19_khz() {
         .collect();
     let mut encoder = Encoder::new();
     let mut frame = [0; MAX_BYTES];
-    for rate in [528, 640, 704, 960] {
+    for bytes in [660, 800, 880, 1200] {
         encoder.reset();
-        encoder.encode(&pcm, rate, &mut frame).unwrap();
-        let n = encoder.encode(&pcm, rate, &mut frame).unwrap();
+        encoder.encode_bytes(&pcm, bytes, &mut frame).unwrap();
+        let n = encoder.encode_bytes(&pcm, bytes, &mut frame).unwrap();
         let (_, bins, depths, ..) = parse(&frame[..n]);
-        if rate == 960 {
+        if bytes == 1200 {
             let peak = bins[0]
                 .iter()
                 .enumerate()
@@ -284,10 +284,35 @@ fn clipped_square_stays_within_budget() {
     let mut enc = Encoder::new();
     let pcm: [f32; 2 * SAMPLES] = std::array::from_fn(|i| if i % 4 < 2 { 2. } else { -2. });
     let mut frame = [0; MAX_BYTES];
-    for rate in [320, 528, 640, 704, 960] {
-        let bytes = rate as usize * 5 / 4;
-        assert_eq!(enc.encode(&pcm, rate, &mut frame[..bytes]), Ok(bytes));
+    for bytes in [400, 660, 800, 880, 1200] {
+        assert_eq!(
+            enc.encode_bytes(&pcm, bytes, &mut frame[..bytes]),
+            Ok(bytes)
+        );
         parse(&frame[..bytes]);
+    }
+}
+
+#[test]
+fn every_frame_size_parses() {
+    let mut seed = 7u32;
+    let pcm: Vec<f32> = (0..2 * SAMPLES)
+        .map(|i| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            0.3 * (seed as i32) as f32 / 2147483648. + 0.4 * (TAU * (i / 2) as f32 / 48.).sin()
+        })
+        .collect();
+    let mut enc = Encoder::new();
+    let mut frame = [0; MAX_BYTES];
+    for bytes in MIN_BYTES..=MAX_BYTES {
+        for _ in 0..2 {
+            assert_eq!(
+                enc.encode_bytes(&pcm, bytes, &mut frame[..bytes]),
+                Ok(bytes)
+            );
+            let (.., used) = parse(&frame[..bytes]);
+            assert!(used <= bytes * 8, "{bytes}");
+        }
     }
 }
 
@@ -328,8 +353,13 @@ fn channel_isolation_silence_and_transients() {
 fn validation_error_precedence() {
     let mut enc = Encoder::new();
     assert_eq!(enc.encode(&[], 480, &mut []), Err(Error::Bitrate));
+    assert_eq!(enc.encode(&[], 704, &mut []), Err(Error::Bitrate));
     assert_eq!(enc.encode(&[], 320, &mut []), Err(Error::Output));
     assert_eq!(enc.encode(&[], 320, &mut [0; 400]), Err(Error::Input));
+    assert_eq!(enc.encode_bytes(&[], 119, &mut []), Err(Error::FrameSize));
+    assert_eq!(enc.encode_bytes(&[], 1201, &mut []), Err(Error::FrameSize));
+    assert_eq!(enc.encode_bytes(&[], 120, &mut []), Err(Error::Output));
+    assert_eq!(enc.encode_bytes(&[], 120, &mut [0; 120]), Err(Error::Input));
 }
 
 #[test]

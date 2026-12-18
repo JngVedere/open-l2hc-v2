@@ -10,7 +10,7 @@ and reassemble any fragments before parsing a frame.
 | Hop | N = 480 samples per channel, 10 ms |
 | Analysis span | 2N = 960 samples per channel |
 | Fixed header | 353 bits |
-| Raw frame | 400–1200 bytes, exactly `kbps × 10 / 8` |
+| Raw frame | 120–1200 bytes (`MIN_BYTES..=MAX_BYTES`); standard profiles are `kbps × 10 / 8` |
 
 ## Fixed header
 
@@ -67,9 +67,11 @@ the upper bound is exclusive. Weights affect the encoder, not the header.
 | 6 | 256..352 | 12.8–17.6 | 0.2 |
 | 7 | 352..480 | 17.6–24.0 | 0.06 |
 
-The encoder's `rate_profile()` enables six groups at 320 kbps, seven at
-528, 640 and 704 kbps, and all eight at 960 kbps. Inactive groups retain
-their scale-factor slots with `sf = 0`.
+The encoder's `groups_for_bytes()` enables six groups for 120–400 bytes
+(320 kbps and below), seven for 401–1199 bytes (528, 640 and 704 kbps) and
+all eight at 1200 bytes (960 kbps). Inactive groups retain their
+scale-factor slots with `sf = 0`. The single tested sink played a 120-byte
+frame and was silent for 119 bytes.
 
 ## Analysis transform
 
@@ -133,7 +135,7 @@ and rate order.
 | 320 | 400 | `ffdb7911d6e2d004` |
 | 528 | 660 | `5690e5d65bee0eed` |
 | 640 | 800 | `dc4a53dac158705d` |
-| 704 | 880 | `6694dcd43fdd4446` |
+| 704 (`encode_bytes`, 880 B) | 880 | `6694dcd43fdd4446` |
 | 960 | 1200 | `340d01f1abddde50` |
 
 ## Outside this subset

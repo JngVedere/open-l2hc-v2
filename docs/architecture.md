@@ -21,8 +21,9 @@ flowchart TD
 Only `StereoPolicy::Auto` builds and compares both plans. Forced `LeftRight`
 and `MidSide` build only the requested plan and skip hysteresis. All policies
 use the same [bit budget and group weights](bitstream.md).
-The private `rate_profile(kbps)` function defines the supported rates,
-frame lengths and active group counts in one place.
+The `encode()` method maps the four standard bitrates to frame lengths, and
+`groups_for_bytes(bytes)` selects the active group count for any size in
+`MIN_BYTES..=MAX_BYTES`.
 The encoder returns raw frames; [A2DP transport](a2dp.md) runs outside the crate.
 
 ## One call
@@ -33,10 +34,10 @@ sequenceDiagram
     participant Encoder
     participant Planner
     participant Writer
-    App->>Encoder: encode(input, kbps, out)
-    Encoder->>Encoder: Validate arguments
+    App->>Encoder: encode(input, kbps, out) or encode_bytes(input, bytes, out)
+    Encoder->>Encoder: Validate arguments (encode maps kbps to bytes first)
     alt Invalid arguments
-        Encoder-->>App: Bitrate, Output or Input error
+        Encoder-->>App: Bitrate, FrameSize, Output or Input error
     else Valid arguments
         Encoder->>Planner: Analyze PCM and apply stereo policy
         opt Plan selected
@@ -83,12 +84,13 @@ is about 13.6 KB; a unit test requires `size_of::<Encoder>() <= 16_384`.
 That bound excludes stack scratch space and caller buffers. Recorded mean
 encode times were about 31–60 µs per 10,000 µs frame, not a deadline guarantee.
 
-- **25 unit tests** cover transform accuracy, overlap cancellation, rate
+- **27 unit tests** cover transform accuracy, overlap cancellation, rate
   profiles, bit allocation, stereo hysteresis and state preservation.
   Relative DCT-IV error must stay below `1e-6`, unquantized round-trip SNR
   above 110 dB and quantized SNR within 0.01 dB of the direct reference.
-- **14 integration tests** check the wire format, band limits, stereo
+- **15 integration tests** check the wire format, band limits, stereo
   policies, reset behavior and validation errors. Explicit `Auto` must
-  match `Encoder::new()` byte for byte at all five rates.
+  match `Encoder::new()` byte for byte at all five frame sizes, and
+  `encode(kbps)` must match `encode_bytes()` for the four standard profiles.
 - The benchmark times encoding and hashes the emitted bytes. Compare the
   [500-frame reference results](bitstream.md#offline-reference) separately from listening tests.

@@ -2,18 +2,28 @@
 //!
 //! Currently supports 48 kHz stereo with 10 ms frames; support for additional sample rates is planned.
 //!
-//! Pass normalized, interleaved stereo PCM ([`SAMPLES`] per channel)
-//! to [`Encoder::encode`] at 320, 528, 640, 704 or 960 kbps. It returns the number
-//! of bytes written (at most [`MAX_BYTES`]). Reuse the encoder across frames and
+//! Pass normalized, interleaved stereo PCM ([`SAMPLES`] per channel) to
+//! [`Encoder::encode`] at one of the four A2DP CIE standard profiles (320, 528,
+//! 640 or 960 kbps), or to [`Encoder::encode_bytes`] for any non-standard frame
+//! size in [`MIN_BYTES`]`..=`[`MAX_BYTES`] (for example 880 B, i.e. 704 kbps).
+//! Both return the number of bytes written. Reuse the encoder across frames and
 //! call [`Encoder::reset`] between streams.
 //!
-//! Playback has been verified on a single tested L2HC V2 sink across all five supported bitrates;
-//! other devices remain unverified.
+//! Active bands follow the frame size: 120..=400 B code six groups (about
+//! 12.8 kHz), 401..=1199 B seven (about 17.6 kHz) and 1200 B all eight.
+//!
+//! Playback has been verified on a single tested L2HC V2 sink at 320, 528, 640,
+//! 704 and 960 kbps, and at frame sizes down to 120 B; other devices remain
+//! unverified.
 #![forbid(unsafe_code)]
 
 use std::f64::consts::PI;
 
 pub const SAMPLES: usize = 480;
+/// Smallest frame accepted by [`Encoder::encode_bytes`]. This is the lower bound
+/// observed on one tested sink in the 48 kHz / 10 ms high-rate mode (120 B played,
+/// 119 B was silent); other sinks may need larger frames.
+pub const MIN_BYTES: usize = 120;
 pub const MAX_BYTES: usize = 1200;
 const N: usize = SAMPLES;
 const HEADER: usize = 21 + 2 * (32 * 5 + 6);
@@ -25,7 +35,10 @@ const GROUP_WEIGHT: [f64; 8] = [0.75, 1.0, 1.4, 1.4, 0.8, 0.45, 0.2, 0.06];
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
+    /// `kbps` is not one of the four standard profiles.
     Bitrate,
+    /// `bytes` is outside [`MIN_BYTES`]`..=`[`MAX_BYTES`].
+    FrameSize,
     Input,
     Output,
     Budget,
@@ -208,9 +221,31 @@ impl Encoder {
         self.last_ms = None;
     }
 
-    /// Normalized interleaved stereo. State advances only on success.
+    /// Encode at a standard profile: 320, 528, 640 or 960 kbps (400, 660, 800 or
+    /// 1200 B). Anything else is [`Error::Bitrate`]; see [`Encoder::encode_bytes`].
     pub fn encode(&mut self, input: &[f32], kbps: u32, out: &mut [u8]) -> Result<usize, Error> {
-        let (bytes, groups) = rate_profile(kbps).ok_or(Error::Bitrate)?;
+        let bytes = match kbps {
+            320 => 400,
+            528 => 660,
+            640 => 800,
+            960 => 1200,
+            _ => return Err(Error::Bitrate),
+        };
+        self.encode_bytes(input, bytes, out)
+    }
+
+    /// Normalized interleaved stereo into exactly `bytes` bytes of `out`. State
+    /// advances only on success.
+    pub fn encode_bytes(
+        &mut self,
+        input: &[f32],
+        bytes: usize,
+        out: &mut [u8],
+    ) -> Result<usize, Error> {
+        if !(MIN_BYTES..=MAX_BYTES).contains(&bytes) {
+            return Err(Error::FrameSize);
+        }
+        let groups = groups_for_bytes(bytes);
         if out.len() < bytes {
             return Err(Error::Output);
         }
@@ -295,14 +330,11 @@ struct Plan<'a> {
     mag: [[u32; N]; 2],
 }
 
-fn rate_profile(kbps: u32) -> Option<(usize, usize)> {
-    match kbps {
-        320 => Some((400, 6)),
-        528 => Some((660, 7)),
-        640 => Some((800, 7)),
-        704 => Some((880, 7)),
-        960 => Some((1200, 8)),
-        _ => None,
+fn groups_for_bytes(bytes: usize) -> usize {
+    match bytes {
+        ..=400 => 6,
+        401..=1199 => 7,
+        _ => 8,
     }
 }
 
@@ -786,8 +818,8 @@ mod transform_tests {
         assert!(std::mem::size_of::<Encoder>() <= 16_384);
     }
 
-    fn quantized(lr: &Spectrum, rate: u32, last_ms: &mut Option<bool>) -> Spectrum {
-        let (bytes, groups) = rate_profile(rate).unwrap();
+    fn quantized(lr: &Spectrum, bytes: usize, last_ms: &mut Option<bool>) -> Spectrum {
+        let groups = groups_for_bytes(bytes);
         let frame = &mut [0; MAX_BYTES][..bytes];
         let ms = pack(StereoPolicy::Auto, *last_ms, lr, groups, frame).unwrap();
         *last_ms = Some(ms);
@@ -816,13 +848,13 @@ mod transform_tests {
         })
     }
 
-    fn round_trip(rate: Option<u32>, reference: bool) -> (f64, f64) {
+    fn round_trip(bytes: Option<usize>, reference: bool) -> (f64, f64) {
         let mut enc = Encoder::new();
         let mut seed = 73;
         let mut tail = [[0.; N]; 2];
         let (mut energy, mut error, mut max_err) = (0., 0., 0f64);
         // Keep broadband noise below the coded-band SNR floor for the quantized test.
-        let level = if rate.is_some() { 0.003 } else { 0.1 };
+        let level = if bytes.is_some() { 0.003 } else { 0.1 };
         for frame in 0..8 {
             let pcm: [f32; 2 * N] = from_fn(|i| {
                 let n = frame * N + i / 2;
@@ -848,8 +880,8 @@ mod transform_tests {
                     *bins = dct4_ref(&folded).map(|v| v as f32);
                 }
             }
-            if let Some(rate) = rate {
-                spec = quantized(&spec, rate, &mut enc.last_ms);
+            if let Some(bytes) = bytes {
+                spec = quantized(&spec, bytes, &mut enc.last_ms);
             }
             for ch in 0..2 {
                 let y = imdct(&spec[ch], &enc.window);
@@ -906,35 +938,91 @@ mod transform_tests {
 
     #[test]
     fn quantized_snr_matches_direct_reference_all_rates() {
-        for rate in [320, 528, 640, 704, 960] {
-            let fast = round_trip(Some(rate), false).1;
-            let direct = round_trip(Some(rate), true).1;
+        for bytes in [400, 660, 800, 880, 1200] {
+            let fast = round_trip(Some(bytes), false).1;
+            let direct = round_trip(Some(bytes), true).1;
             assert!(
                 (fast - direct).abs() < 0.01,
-                "{rate}: {fast} vs {direct} dB"
+                "{bytes}: {fast} vs {direct} dB"
             );
-            if rate != 528 {
-                let floor = if rate == 320 { 25. } else { 40. };
-                assert!(fast.min(direct) > floor, "{rate}: {fast} vs {direct} dB");
+            if bytes != 660 {
+                let floor = if bytes == 400 { 25. } else { 40. };
+                assert!(fast.min(direct) > floor, "{bytes}: {fast} vs {direct} dB");
             }
         }
     }
 }
 
 #[test]
-fn supported_rate_profiles() {
-    for (rate, bytes, groups) in [
-        (320, 400, 6),
-        (528, 660, 7),
-        (640, 800, 7),
-        (704, 880, 7),
-        (960, 1200, 8),
+fn frame_size_limits_and_group_mapping() {
+    assert_eq!((MIN_BYTES, MAX_BYTES), (120, 1200));
+    for (bytes, groups) in [
+        (120, 6),
+        (121, 6),
+        (400, 6),
+        (401, 7),
+        (880, 7),
+        (882, 7),
+        (883, 7),
+        (1199, 7),
+        (1200, 8),
     ] {
-        assert_eq!(rate_profile(rate), Some((bytes, groups)));
+        assert_eq!(groups_for_bytes(bytes), groups, "{bytes} B");
     }
-    for rate in [0, 319, 480, 961, u32::MAX] {
-        assert_eq!(rate_profile(rate), None);
+}
+
+#[test]
+fn standard_profiles_and_frame_size_errors() {
+    let pcm = [0.25; 2 * N];
+    let mut out = [0; MAX_BYTES];
+    // Boundary sizes encode and fill exactly `bytes`.
+    for bytes in [120, 121, 400, 401, 880, 882, 883, 1199, 1200] {
+        assert_eq!(
+            Encoder::new().encode_bytes(&pcm, bytes, &mut out),
+            Ok(bytes)
+        );
     }
+    for bytes in [0, 119, 1201, usize::MAX] {
+        assert_eq!(
+            Encoder::new().encode_bytes(&pcm, bytes, &mut out),
+            Err(Error::FrameSize)
+        );
+    }
+    for (kbps, bytes) in [(320, 400), (528, 660), (640, 800), (960, 1200)] {
+        let (mut a, mut b) = (Encoder::new(), Encoder::new());
+        let (mut x, mut y) = ([0; MAX_BYTES], [0; MAX_BYTES]);
+        for _ in 0..2 {
+            assert_eq!(a.encode(&pcm, kbps, &mut x), Ok(bytes));
+            assert_eq!(b.encode_bytes(&pcm, bytes, &mut y), Ok(bytes));
+            assert_eq!(x[..bytes], y[..bytes]);
+        }
+    }
+    for kbps in [0, 319, 480, 704, 961, u32::MAX] {
+        assert_eq!(
+            Encoder::new().encode(&pcm, kbps, &mut out),
+            Err(Error::Bitrate)
+        );
+    }
+}
+
+#[test]
+fn encode_bytes_error_precedence_and_state() {
+    let mut enc = Encoder::new();
+    let mut out = [11; MAX_BYTES];
+    enc.encode(&[0.5; 2 * N], 320, &mut out).unwrap();
+    let (previous, last_ms) = (enc.previous, enc.last_ms);
+    assert_eq!(enc.encode_bytes(&[], 119, &mut []), Err(Error::FrameSize));
+    assert_eq!(enc.encode_bytes(&[], 1201, &mut []), Err(Error::FrameSize));
+    assert_eq!(
+        enc.encode_bytes(&[], 880, &mut [0; 879]),
+        Err(Error::Output)
+    );
+    assert_eq!(enc.encode_bytes(&[], 880, &mut [0; 880]), Err(Error::Input));
+    assert_eq!(
+        enc.encode_bytes(&[f32::NAN; 2 * N], 880, &mut [0; 880]),
+        Err(Error::Input)
+    );
+    assert_eq!((enc.previous, enc.last_ms), (previous, last_ms));
 }
 
 #[test]
@@ -943,8 +1031,8 @@ fn bandlimit_groups_by_bitrate() {
     for row in &mut spec {
         row[256..].fill(1_000_000.);
     }
-    for rate in [320, 528, 640, 704, 960] {
-        let (bytes, groups) = rate_profile(rate).unwrap();
+    for bytes in [400, 660, 800, 880, 1200] {
+        let groups = groups_for_bytes(bytes);
         let p = plan(&spec, false, bytes, groups, true, true).unwrap();
         for ch in 0..2 {
             match bytes {
@@ -1191,7 +1279,7 @@ fn correlated_noise_at_320_kbps() {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         seed as i32 as f32 / 2147483648.
     });
-    let (bytes, groups) = rate_profile(320).unwrap();
+    let (bytes, groups) = (400, groups_for_bytes(400));
     let mut frame = [0; MAX_BYTES];
     let pcm: [f32; 2 * N] = std::array::from_fn(|i| noise[i / 2]);
     let mut enc = Encoder::new();
@@ -1232,7 +1320,7 @@ fn reset_preserves_forced_policy() {
 
 #[test]
 fn planning_budget_error_leaves_output_untouched() {
-    let (_, groups) = rate_profile(528).unwrap();
+    let groups = groups_for_bytes(660);
     for policy in [
         StereoPolicy::Auto,
         StereoPolicy::LeftRight,
