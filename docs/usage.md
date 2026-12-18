@@ -48,6 +48,12 @@ Reuse the encoder to retain the previous PCM block and stereo decision.
 Call `reset()` when reusing it across stream boundaries, after a disconnect
 or on an explicit adaptive bitrate (ABR) reset.
 
+To end finite audio cleanly, pad the last partial frame with silence if needed.
+Then encode one more silent PCM frame with the same encoder to flush the
+remaining overlap from the second half of the asymmetric analysis window.
+After that, call `reset()` or drop the encoder. Do not do this when a live
+stream is aborted.
+
 | kbps | Raw bytes per frame | Upper band edge (kHz) |
 | ---: | ---: | ---: |
 | 320 | 400 | 12.8 |
@@ -138,6 +144,7 @@ slice cleared or partially written. Send only `&out[..n]` after success.
   - `Auto`: Compare L/R and M/S plans with 5% switching hysteresis.
   - `LeftRight`: Always encode L/R independently.
   - `MidSide`: Always encode M/S (`(L+R)/2`, `(L-R)/2`).
+- `Encoder` implements `Debug`, `Default`, `Send` and `Sync`.
 - `Error` (`#[non_exhaustive]`, `Debug`, `Display`, `PartialEq`, `Eq`, `std::error::Error`):
   - `Bitrate`, `FrameSize`, `Input`, `Output`, `Budget` (see [Errors and retries](#errors-and-retries)).
 
